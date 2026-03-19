@@ -6,7 +6,16 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		CB9AA8EF2F6ABFC6005791B7 /* File.txt in Resources */ = {isa = PBXBuildFile; fileRef = CB9AA8EE2F6ABFC6005791B7 /* File.txt */; };
+		CB7F2B4A2F9A0A0100D3B6A1 /* defaults.json in Resources */ = {isa = PBXBuildFile; fileRef = CB7F2B492F9A0A0100D3B6A1 /* defaults.json */; };
+		CB7F2B4B2F9A0A0200D3B6A1 /* courseNames.json in Resources */ = {isa = PBXBuildFile; fileRef = CB7F2B4C2F9A0A0200D3B6A1 /* courseNames.json */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
+		CB9AA8EE2F6ABFC6005791B7 /* File.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = File.txt; sourceTree = "<group>"; };
+		CB7F2B492F9A0A0100D3B6A1 /* defaults.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = WordDictation/defaults.json; sourceTree = "<group>"; };
+		CB7F2B4C2F9A0A0200D3B6A1 /* courseNames.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = WordDictation/courseNames.json; sourceTree = "<group>"; };
 		CBC44A272F64F77C00537D22 /* WordDictation.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WordDictation.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -32,6 +41,9 @@
 		CBC44A1E2F64F77C00537D22 = {
 			isa = PBXGroup;
 			children = (
+				CB9AA8EE2F6ABFC6005791B7 /* File.txt */,
+				CB7F2B492F9A0A0100D3B6A1 /* defaults.json */,
+				CB7F2B4C2F9A0A0200D3B6A1 /* courseNames.json */,
 				CBC44A292F64F77C00537D22 /* WordDictation */,
 				CBC44A282F64F77C00537D22 /* Products */,
 			);
@@ -109,6 +121,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CB9AA8EF2F6ABFC6005791B7 /* File.txt in Resources */,
+				CB7F2B4A2F9A0A0100D3B6A1 /* defaults.json in Resources */,
+				CB7F2B4B2F9A0A0200D3B6A1 /* courseNames.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -2,7 +2,7 @@
 //  WordDictationApp.swift
 //  WordDictation
 //
-//  Created by 行云 on 2026/3/14.
+//  iPad 单词听写 - 课程选择入口
 //
 
 import SwiftUI
@@ -11,7 +11,7 @@ import SwiftUI
 struct WordDictationApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            GradeSelectionView()
         }
     }
 }
