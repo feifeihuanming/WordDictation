@@ -12,16 +12,19 @@ import Vision
 import UniformTypeIdentifiers
 import UIKit
 
+/// 词语间隔（秒）持久化，退出或返回后再进入词语列表仍保留
+private let kPlayIntervalSecondsKey = "wordDictationPlayIntervalSeconds"
+
 struct LessonDetailView: View {
     let lessonTitle: String
-    /// 由主界面传入的 Binding，读写都会同步到主界面的 lessonWords，再进入同一课时会保留
     @Binding var words: [String]
+    @Environment(\.dismiss) private var dismiss
     /// iOS 26 模拟器下，sheet/alert 场景可能导致 Binding 更新不刷新；用本地副本做 UI 数据源，再自动回写
     @State private var localWords: [String] = []
     /// 用手动添加 sheet 的 item 驱动，避免 iPad 上点输入框时 sheet 被误关
     @State private var addWordSheetItem: AddWordSheetItem?
     @State private var speechSynthesizer = AVSpeechSynthesizer()
-    /// 词语之间的播放间隔（秒），范围 10～30
+    /// 词语之间的播放间隔（秒），范围 1～30；从 UserDefaults 恢复
     @State private var playIntervalSeconds: Double = 15
     /// 每行内每个片段（按「、」分）的字体颜色状态：0 黑 1 绿 2 红，点击该片段循环
     @State private var wordTextColorStates: [[Int]] = []
@@ -52,19 +55,34 @@ struct LessonDetailView: View {
     /// 播放错字：暂停时已播完的段数，恢复时从该下标继续
     @State private var wrongWordsFinishedCount = 0
 
+    /// 「播放全部」或「播放错字」进行中时隐藏词语，暂停或播放结束后恢复
+    private var isHidingWordsForPlayback: Bool {
+        isPlaying || isPlayingWrongWords
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            wordListNavBar
             ZStack {
-                wordListView
                 if localWords.isEmpty {
                     emptyView
+                } else if isHidingWordsForPlayback {
+                    wordsHiddenDuringPlaybackPlaceholder
+                } else {
+                    wordListView
                 }
             }
-            bottomButtons
+            bottomControls
         }
-        .background(Design.screenBackground.ignoresSafeArea())
-        .navigationTitle(lessonTitle)
-        .navigationBarTitleDisplayMode(.inline)
+        .background(
+            LinearGradient(
+                colors: [Design.wordListGradientTop, Design.wordListGradientBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        )
+        .navigationBarHidden(true)
         .fullScreenCover(item: $addWordSheetItem) { _ in
             AddWordFullScreenView(
                 onConfirm: { toAdd in
@@ -99,11 +117,16 @@ struct LessonDetailView: View {
             if localWords != words {
                 localWords = words
             }
+            applySavedPlayIntervalIfNeeded()
             speechSynthesizer.delegate = speechFinishDelegate
             speechFinishDelegate.isPlayingBinding = $isPlaying
             speechFinishDelegate.isPlayingWrongWordsBinding = $isPlayingWrongWords
             speechFinishDelegate.playAllFinishedCountBinding = $playAllFinishedCount
             speechFinishDelegate.wrongWordsFinishedCountBinding = $wrongWordsFinishedCount
+        }
+        .onChange(of: playIntervalSeconds) { _, newValue in
+            let clamped = min(30, max(1, newValue))
+            UserDefaults.standard.set(clamped, forKey: kPlayIntervalSecondsKey)
         }
         .onChange(of: words) { _, newValue in
             if localWords != newValue {
@@ -117,47 +140,101 @@ struct LessonDetailView: View {
         }
     }
 
+    /// 顶部导航栏：浅绿渐变背景、白色返回箭头、居中黑色标题
+    private var wordListNavBar: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Design.wordListGradientTop, Design.wordListGradientBottom],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+            HStack {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text(lessonTitle)
+                    .font(.headline)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.black)
+                Spacer()
+                Color.clear
+                    .frame(width: 36, height: 36)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .padding(.top, 8)
+        }
+        .frame(height: 52)
+    }
+
     /// 无词语时的空页面
     private var emptyView: some View {
         VStack(spacing: 16) {
             Image(systemName: "text.book.closed")
-                .font(.system(size: 56))
-                .foregroundStyle(Design.buttonBorder.opacity(0.6))
+                .font(.system(size: 52))
+                .foregroundStyle(Design.courseWeeklyReportGreen.opacity(0.5))
             Text("暂无词语")
                 .font(.title3)
-                .foregroundColor(.secondary)
+                .fontWeight(.medium)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// 词语列表：一行内按「、」分段，每段可单独点击，字体加粗，颜色 黑→绿→红→黑 循环；长按可编辑/删除；上下滑动时滑到哪里就显示到哪里
-    private var wordListView: some View {
-        List {
-            ForEach(Array(localWords.enumerated()), id: \.offset) { rowIndex, rowText in
-                WordRowView(
-                    rowIndex: rowIndex,
-                    rowText: rowText,
-                    wordTextColorStates: $wordTextColorStates,
-                    segmentsForRow: segmentsForRow,
-                    segmentTextColor: segmentTextColor,
-                    onSegmentTap: { segIndex in
-                        if rowIndex < wordTextColorStates.count,
-                           segIndex < wordTextColorStates[rowIndex].count {
-                            var row = wordTextColorStates[rowIndex]
-                            row[segIndex] = (row[segIndex] + 1) % 3
-                            wordTextColorStates[rowIndex] = row
-                        }
-                    },
-                    onEdit: { editingWordRowItem = EditWordRowItem(index: rowIndex, text: rowText) },
-                    onDelete: { deleteWordRow(at: rowIndex) }
-                )
-                .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 24))
-                .listRowBackground(Design.screenBackground)
-                .listRowSeparator(.hidden)
-            }
+    /// 听写进行中占位：不展示词语内容，暂停或结束后回到列表
+    private var wordsHiddenDuringPlaybackPlaceholder: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "ear.and.waveform")
+                .font(.system(size: 44))
+                .foregroundStyle(Design.courseWeeklyReportGreen.opacity(0.5))
+            Text("听写中")
+                .font(.title3)
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+            Text("暂停或播放结束后将显示词语")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 词语列表：多行白色圆角框，每行「单字+组词」；点击片段循环 黑→绿→红；长按编辑/删除
+    private var wordListView: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 12) {
+                ForEach(Array(localWords.enumerated()), id: \.offset) { rowIndex, rowText in
+                    WordRowView(
+                        rowIndex: rowIndex,
+                        rowText: rowText,
+                        wordTextColorStates: $wordTextColorStates,
+                        segmentsForRow: segmentsForRow,
+                        segmentTextColor: segmentTextColor,
+                        onSegmentTap: { segIndex in
+                            if rowIndex < wordTextColorStates.count,
+                               segIndex < wordTextColorStates[rowIndex].count {
+                                var row = wordTextColorStates[rowIndex]
+                                row[segIndex] = (row[segIndex] + 1) % 3
+                                wordTextColorStates[rowIndex] = row
+                            }
+                        },
+                        onEdit: { editingWordRowItem = EditWordRowItem(index: rowIndex, text: rowText) },
+                        onDelete: { deleteWordRow(at: rowIndex) }
+                    )
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: localWords.count) { _, newCount in
             while wordTextColorStates.count < newCount {
@@ -212,13 +289,14 @@ struct LessonDetailView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 14)
             .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
-                RoundedRectangle(cornerRadius: Design.cornerRadius)
-                    .stroke(Design.buttonBorder, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
             )
-            .cornerRadius(Design.cornerRadius)
+            .shadow(color: Color.black.opacity(0.04), radius: 4, y: 2)
             .contextMenu {
                 Button {
                     onEdit()
@@ -254,131 +332,89 @@ struct LessonDetailView: View {
         }
     }
 
-    /// 底部区域：间隔控制条 + 「播放」「添加」按钮
-    private var bottomButtons: some View {
-        VStack(spacing: 12) {
-            // 间隔控制条：10～30 秒
-            intervalControlBar
-
-            HStack(spacing: 16) {
-                Button(action: togglePlayPause) {
-                    HStack(spacing: 8) {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 24, weight: .bold))
-                        Text("播放全部")
-                            .font(.title2)
-                            .fontWeight(.medium)
-                    }
-                    .foregroundColor(Design.buttonText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(Design.buttonBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Design.cornerRadius)
-                            .stroke(Design.buttonBorder, lineWidth: Design.borderWidth)
-                    )
-                    .cornerRadius(Design.cornerRadius)
-                }
-                .buttonStyle(LessonButtonStyle())
-                .disabled(localWords.isEmpty)
-
-                Button(action: togglePlayWrongWords) {
-                    HStack(spacing: 8) {
-                        Image(systemName: isPlayingWrongWords ? "pause.fill" : "play.fill")
-                            .font(.system(size: 24, weight: .bold))
-                        Text("播放错字")
-                            .font(.title2)
-                            .fontWeight(.medium)
-                    }
-                    .foregroundColor(Design.buttonText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(Design.buttonBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Design.cornerRadius)
-                            .stroke(Design.buttonBorder, lineWidth: Design.borderWidth)
-                    )
-                    .cornerRadius(Design.cornerRadius)
-                }
-                .buttonStyle(LessonButtonStyle())
-                .disabled(localWords.isEmpty)
-
-                Button(action: { addWordSheetItem = AddWordSheetItem() }) {
-                Text("手动添加")
-                    .font(.title2)
-                    .fontWeight(.medium)
-                    .foregroundColor(Design.buttonText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(Design.buttonBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Design.cornerRadius)
-                            .stroke(Design.buttonBorder, lineWidth: Design.borderWidth)
-                    )
-                    .cornerRadius(Design.cornerRadius)
-            }
-            .buttonStyle(LessonButtonStyle())
-
-            Button(action: { showImageAddSheet = true }) {
-                Text("图片添加")
-                    .font(.title2)
-                    .fontWeight(.medium)
-                    .foregroundColor(Design.buttonText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(Design.buttonBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Design.cornerRadius)
-                            .stroke(Design.buttonBorder, lineWidth: Design.borderWidth)
-                    )
-                    .cornerRadius(Design.cornerRadius)
-            }
-            .buttonStyle(LessonButtonStyle())
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .padding(.bottom, 24)
-        .background(Design.screenBackground)
+    /// 从 UserDefaults 恢复上次保存的词语间隔（1～30 秒）
+    private func applySavedPlayIntervalIfNeeded() {
+        guard UserDefaults.standard.object(forKey: kPlayIntervalSecondsKey) != nil else { return }
+        let v = UserDefaults.standard.double(forKey: kPlayIntervalSecondsKey)
+        let clamped = min(30, max(1, v))
+        playIntervalSeconds = clamped
     }
 
-    /// 播放间隔控制条：左右滑动设置 1～30 秒的词语间隔
+    /// 底部控制区：词语间隔滑块 + 四颗浅绿圆角按钮（播放全部、播放错字、手动添加、图片添加）
+    private var bottomControls: some View {
+        VStack(spacing: 14) {
+            intervalControlBar
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    wordListButton(title: "播放全部", icon: isPlaying ? "pause.fill" : "play.fill", action: togglePlayPause, disabled: localWords.isEmpty)
+                    wordListButton(title: "播放错字", icon: isPlayingWrongWords ? "pause.fill" : "play.fill", action: togglePlayWrongWords, disabled: localWords.isEmpty)
+                }
+                HStack(spacing: 10) {
+                    wordListButton(title: "手动添加", icon: nil, action: { addWordSheetItem = AddWordSheetItem() }, disabled: false)
+                    wordListButton(title: "图片添加", icon: nil, action: { showImageAddSheet = true }, disabled: false)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .padding(.bottom, 20)
+    }
+
+    private func wordListButton(title: String, icon: String?, action: @escaping () -> Void, disabled: Bool) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 20, weight: .bold))
+                }
+                Text(title)
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Design.wordListButtonGreen)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Design.courseWeeklyReportGreen.opacity(0.4), lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+    }
+
+    /// 词语间隔滑块：1～30 秒，当前值显示在右侧
     private var intervalControlBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("词语间隔")
                     .font(.subheadline)
-                    .foregroundColor(Design.buttonText)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.black)
                 Spacer()
                 Text("\(Int(playIntervalSeconds)) 秒")
                     .font(.subheadline)
-                    .fontWeight(.medium)
-                    .foregroundColor(Design.buttonBorder)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Design.courseWeeklyReportGreen)
             }
             Slider(value: $playIntervalSeconds, in: 1...30, step: 1)
-                .tint(Design.buttonBorder)
-            HStack {
-                Text("1秒")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Text("左右滑动设置播放间隔")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Spacer()
-                Text("30秒")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
+                .tint(Design.courseWeeklyReportGreen)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Design.buttonBackground.opacity(0.6))
-        .overlay(
-            RoundedRectangle(cornerRadius: Design.cornerRadius)
-                .stroke(Design.buttonBorder, lineWidth: 1)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Design.wordListButtonGreen.opacity(0.7))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Design.courseWeeklyReportGreen.opacity(0.35), lineWidth: 1)
+                )
         )
-        .cornerRadius(Design.cornerRadius)
     }
 
     /// 按设定间隔依次朗读：每行按「、」拆成多个词语；startFrom > 0 时从该下标继续（暂停后恢复）

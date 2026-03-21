@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 // 设计图配色（供主界面与课程详情等共用）
 enum Design {
@@ -15,7 +16,27 @@ enum Design {
     static let screenBackground = Color.white
     static let cornerRadius: CGFloat = 12
     static let borderWidth: CGFloat = 2
+    /// 首页：浅绿渐变、主绿、卡片浅柠绿、底部渐变按钮（与课程/词语页绿+蓝边框体系协调）
+    static let homeGradientTop = Color(red: 0.93, green: 0.98, blue: 0.90)
+    static let homeGradientBottom = Color(red: 0.84, green: 0.94, blue: 0.82)
+    static let homeAccentGreen = Color(red: 0.28, green: 0.58, blue: 0.34)
+    static let homeCardTop = Color(red: 0.78, green: 0.96, blue: 0.68)
+    static let homeCardBottom = Color(red: 0.88, green: 0.98, blue: 0.78)
+    static let homeReportCapsuleFill = Color(red: 0.90, green: 0.97, blue: 0.86)
+    static let homeContinueGradientStart = Color(red: 0.55, green: 0.88, blue: 0.45)
+    static let homeContinueGradientEnd = Color(red: 0.82, green: 0.94, blue: 0.42)
+    /// 课程页：顶栏深绿、胶囊按钮浅绿、每周报告按钮绿
+    static let courseNavBarGreen = Color(red: 0.22, green: 0.58, blue: 0.35)
+    static let courseButtonGreen = Color(red: 0.88, green: 0.96, blue: 0.86)
+    static let courseWeeklyReportGreen = Color(red: 0.35, green: 0.72, blue: 0.42)
+    /// 词语页：顶栏与内容区浅绿渐变、白底输入框
+    static let wordListGradientTop = Color(red: 0.90, green: 0.97, blue: 0.88)
+    static let wordListGradientBottom = Color(red: 0.82, green: 0.94, blue: 0.80)
+    static let wordListButtonGreen = Color(red: 0.78, green: 0.94, blue: 0.72)
 }
+
+private let kLastDictationGradeKey = "lastDictationGrade"
+private let kLastDictationLessonKey = "lastDictationLesson"
 
 private let kSavedLessonTitlesLegacy = "lessonTitles"
 private let kSavedLessonWordsLegacy = "lessonWords"
@@ -134,7 +155,7 @@ private enum DefaultCourseNamesLoader {
     }
 }
 
-/// 入口页：左右滑动选择年级；用 path 控制「年级→课程→词语」同一栈，返回时先回课程再回年级
+/// 入口页：浅绿渐变 + 4×4 年级网格 +「继续上次听写」；path 控制「年级→课程→词语」
 struct GradeSelectionView: View {
     private let gradeTitles: [String] = [
         "一年级上", "一年级下",
@@ -144,43 +165,60 @@ struct GradeSelectionView: View {
         "五年级上", "五年级下",
         "六年级上", "六年级下"
     ]
-    @State private var selectedGradeIndex: Int = 0
-    /// 导航路径：[] = 年级选择，[.grade] = 课程页，[.grade, .lesson] = 词语页，返回时逐层 pop
+    /// 4 行 × 4 列 = 16 格，前 12 个为年级，后 4 格占位保持版式
+    private let homeGridColumns = 4
+    private let homeGridRows = 4
+
     @State private var navPath: [NavRoute] = []
     @State private var gradeData: [String: GradeData] = [:]
+    @State private var showWeeklyReportPlaceholder = false
+
+    private var hasLastDictation: Bool {
+        let g = UserDefaults.standard.string(forKey: kLastDictationGradeKey) ?? ""
+        let l = UserDefaults.standard.string(forKey: kLastDictationLessonKey) ?? ""
+        return !g.isEmpty && !l.isEmpty
+    }
+
+    /// 16 格：有年级的显示按钮，无年级则 nil（留白格）
+    private var homeGridSlots: [(index: Int, title: String?)] {
+        let total = homeGridColumns * homeGridRows
+        return (0..<total).map { i in
+            if i < gradeTitles.count {
+                return (i, gradeTitles[i])
+            }
+            return (i, nil)
+        }
+    }
 
     var body: some View {
         NavigationStack(path: $navPath) {
             ZStack {
-                Design.screenBackground
-                    .ignoresSafeArea()
+                LinearGradient(
+                    colors: [Design.homeGradientTop, Design.homeGradientBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
 
-                VStack(spacing: 32) {
-                    Spacer()
-                        .frame(height: 80)
+                VStack(spacing: 0) {
+                    homeTopBar
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                        .padding(.bottom, 16)
 
-                    Text("请选择年级")
-                        .font(.title2)
-                        .fontWeight(.medium)
-                        .foregroundColor(.primary)
-
-                    TabView(selection: $selectedGradeIndex) {
-                        ForEach(gradeTitles.indices, id: \.self) { index in
-                            GradeCardView(title: gradeTitles[index])
-                                .padding(.horizontal, 56)
-                                .tag(index)
-                                .onTapGesture {
-                                    navPath.append(.grade(gradeTitles[index]))
-                                }
-                        }
+                    ScrollView(showsIndicators: false) {
+                        homeGradeGrid4x4
+                            .padding(.horizontal, 14)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .frame(maxHeight: .infinity)
 
-                    Spacer()
+                    continueLastDictationButton
+                        .padding(.horizontal, 22)
+                        .padding(.top, 12)
+                        .padding(.bottom, 28)
                 }
             }
-            .navigationTitle("年级选择")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: NavRoute.self) { route in
                 switch route {
                 case .grade(let gradeTitle):
@@ -189,7 +227,9 @@ struct GradeSelectionView: View {
                         gradeData: $gradeData,
                         onLessonTap: { lessonTitle in
                             navPath.append(.lesson(grade: gradeTitle, title: lessonTitle))
-                        }
+                        },
+                        onBackToGrade: { navPath.removeAll() },
+                        onWeeklyReport: { navPath.append(.weeklyReport(gradeTitle)) }
                     )
                 case .lesson(let gradeTitle, let lessonTitle):
                     LessonDetailView(
@@ -204,18 +244,110 @@ struct GradeSelectionView: View {
                             }
                         )
                     )
+                case .weeklyReport(let gradeTitle):
+                    WeeklyReportPlaceholderView(gradeTitle: gradeTitle)
                 }
             }
-            .onAppear {
-                let saved = UserDefaults.standard.integer(forKey: "lastSelectedGradeIndex")
-                if gradeTitles.indices.contains(saved) {
-                    selectedGradeIndex = saved
+            .onChange(of: navPath) { _, newPath in
+                if let last = newPath.last, case .lesson(let g, let t) = last {
+                    UserDefaults.standard.set(g, forKey: kLastDictationGradeKey)
+                    UserDefaults.standard.set(t, forKey: kLastDictationLessonKey)
                 }
             }
-            .onChange(of: selectedGradeIndex) { _, newValue in
-                UserDefaults.standard.set(newValue, forKey: "lastSelectedGradeIndex")
+            .alert("本周报告", isPresented: $showWeeklyReportPlaceholder) {
+                Button("好的", role: .cancel) {}
+            } message: {
+                Text("功能开发中，敬请期待。")
             }
         }
+    }
+
+    private var homeTopBar: some View {
+        HStack {
+            Image(systemName: "chevron.left")
+                .font(.title2.weight(.medium))
+                .foregroundStyle(Design.homeAccentGreen)
+                .opacity(0.45)
+            Spacer()
+            Button {
+                showWeeklyReportPlaceholder = true
+            } label: {
+                Text("本周报告")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Design.homeAccentGreen)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(
+                        Capsule()
+                            .fill(Design.homeReportCapsuleFill)
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(Design.homeAccentGreen.opacity(0.45), lineWidth: 1.5)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var homeGradeGrid4x4: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: homeGridColumns)
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(homeGridSlots, id: \.index) { slot in
+                if let title = slot.title {
+                    HomeGradeCard(title: title, avatarIndex: slot.index) {
+                        navPath.append(.grade(title))
+                    }
+                } else {
+                    Color.clear
+                        .aspectRatio(0.82, contentMode: .fit)
+                }
+            }
+        }
+    }
+
+    private var continueLastDictationButton: some View {
+        Button {
+            continueLastDictation()
+        } label: {
+            Text("继续上次听写")
+                .font(.title3)
+                .fontWeight(.bold)
+                .foregroundStyle(Color.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+                .background(
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Design.homeContinueGradientStart.opacity(hasLastDictation ? 1 : 0.5),
+                                    Design.homeContinueGradientEnd.opacity(hasLastDictation ? 1 : 0.5)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(Design.buttonBorder.opacity(hasLastDictation ? 0.35 : 0.15), lineWidth: Design.borderWidth)
+                )
+                .shadow(color: Color.black.opacity(hasLastDictation ? 0.12 : 0.05), radius: 10, y: 5)
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasLastDictation)
+    }
+
+    private func continueLastDictation() {
+        let g = UserDefaults.standard.string(forKey: kLastDictationGradeKey) ?? ""
+        let l = UserDefaults.standard.string(forKey: kLastDictationLessonKey) ?? ""
+        guard !g.isEmpty, !l.isEmpty else { return }
+        if gradeData[g] == nil {
+            gradeData[g] = loadGradeDataFromStorage(grade: g)
+        }
+        navPath = [.grade(g), .lesson(grade: g, title: l)]
     }
 }
 
@@ -224,6 +356,8 @@ private struct CoursePageWithData: View {
     let gradeTitle: String
     @Binding var gradeData: [String: GradeData]
     var onLessonTap: (String) -> Void
+    var onBackToGrade: () -> Void
+    var onWeeklyReport: () -> Void
 
     var body: some View {
         Group {
@@ -248,7 +382,9 @@ private struct CoursePageWithData: View {
                             saveGradeDataToStorage(grade: gradeTitle, data: d)
                         }
                     ),
-                    onLessonTap: onLessonTap
+                    onLessonTap: onLessonTap,
+                    onBackToGrade: onBackToGrade,
+                    onWeeklyReport: onWeeklyReport
                 )
             } else {
                 ProgressView("加载中…")
@@ -261,68 +397,41 @@ private struct CoursePageWithData: View {
     }
 }
 
-/// 课程网格主界面：由顶层传入课程名与词库的 Binding，点击课程通过 onLessonTap 由同一导航栈 push 词语页
+/// 课程网格主界面：深绿顶栏 + 3 列浅绿胶囊按钮，按设计图样式
 struct ContentView: View {
     let gradeTitle: String
     @Binding var lessonTitles: [String]
     @Binding var lessonWords: [String: [String]]
-    /// 点击某课程时由顶层压栈到词语页（同一 NavigationStack）
     var onLessonTap: (String) -> Void
+    var onBackToGrade: () -> Void
+    var onWeeklyReport: () -> Void
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 24), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 3)
     @State private var showAddLessonSheet = false
     @State private var newLessonName = ""
     @State private var editingLessonItem: EditLessonItem?
 
+    /// 「二年级下」→「二年级下册」
+    private var displayGradeTitle: String {
+        if gradeTitle.hasSuffix("上") { return gradeTitle + "册" }
+        if gradeTitle.hasSuffix("下") { return gradeTitle + "册" }
+        return gradeTitle
+    }
+
     var body: some View {
-        ZStack {
-            Design.screenBackground
-                .ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: 24) {
-                    Spacer()
-                        .frame(height: 24)
-
-                    ForEach(Array(chunkedLessonRows().enumerated()), id: \.offset) { _, row in
-                        HStack(spacing: 24) {
-                            ForEach(row, id: \.offset) { index, title in
-                                LessonButtonLabel(title: title)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        onLessonTap(title)
-                                    }
-                                    .onLongPressGesture(minimumDuration: 0.5) {
-                                        editingLessonItem = EditLessonItem(index: index, currentName: title)
-                                    }
-                            }
-                            ForEach(0..<(3 - row.count), id: \.self) { _ in
-                                Color.clear
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 72)
-                            }
-                        }
-                        .padding(.horizontal, 40)
-                    }
-
-                    Spacer()
-                        .frame(height: 32)
-
-                    Button(action: { showAddLessonSheet = true }) {
-                        LessonButtonLabel(title: "添加")
-                    }
-                    .buttonStyle(LessonButtonStyle())
-                    .frame(maxWidth: 200)
-
-                    Spacer()
-                        .frame(height: 48)
-                }
-                .scrollTargetLayout()
+        VStack(spacing: 0) {
+            courseNavBar
+            ScrollView(showsIndicators: false) {
+                courseButtonGrid
+                    .padding(.horizontal, 20)
+                    .padding(.top, 28)
+                    .padding(.bottom, 40)
             }
-            .scrollTargetBehavior(.viewAligned)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white)
         }
-        .navigationTitle(gradeTitle)
-        .navigationBarTitleDisplayMode(.inline)
+        .background(Color.white)
+        .navigationBarHidden(true)
         .sheet(isPresented: $showAddLessonSheet) {
             addLessonSheet
         }
@@ -334,6 +443,100 @@ struct ContentView: View {
                 onSave: { },
                 onDismiss: { editingLessonItem = nil }
             )
+        }
+    }
+
+    /// 深绿顶栏：白色返回箭头、返回年级、居中标题、每周报告
+    private var courseNavBar: some View {
+        ZStack {
+            Design.courseNavBarGreen
+                .ignoresSafeArea(edges: .top)
+            HStack(spacing: 12) {
+                Button(action: { onBackToGrade() }) {
+                    Image(systemName: "chevron.left")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                Button(action: { onBackToGrade() }) {
+                    Text("返回年级")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            Capsule()
+                                .fill(Color.white)
+                                .overlay(Capsule().stroke(Color.black.opacity(0.35), lineWidth: 1.5))
+                        )
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text(displayGradeTitle)
+                    .font(.headline)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+                Button(action: { onWeeklyReport() }) {
+                    Text("每周报告")
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Design.courseWeeklyReportGreen))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .padding(.top, 8)
+        }
+        .frame(height: 56)
+    }
+
+    /// 3 列浅绿胶囊课程按钮网格
+    private var courseButtonGrid: some View {
+        VStack(spacing: 16) {
+            let rows = chunkedLessonRows()
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 16) {
+                    ForEach(row, id: \.offset) { index, title in
+                        CourseCapsuleButton(title: title) {
+                            onLessonTap(title)
+                        }
+                        .onLongPressGesture(minimumDuration: 0.5) {
+                            editingLessonItem = EditLessonItem(index: index, currentName: title)
+                        }
+                    }
+                    ForEach(0..<(3 - row.count), id: \.self) { _ in
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                    }
+                }
+            }
+            Button(action: { showAddLessonSheet = true }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title3)
+                    Text("添加课程")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                }
+                .foregroundStyle(Design.courseWeeklyReportGreen)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(
+                    Capsule()
+                        .fill(Design.courseButtonGreen)
+                        .overlay(Capsule().stroke(Design.courseWeeklyReportGreen.opacity(0.5), lineWidth: 1))
+                )
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -441,7 +644,130 @@ private struct EditLessonSheet: View {
     }
 }
 
-// 首页年级卡片：大圆角、浅绿底、蓝边框，排版更圆润
+/// 从上传的设计图整屏截图中，按 4×4 网格裁出对应格子的头像（归一化区域可按真机效果微调）
+private enum GradeMockupAvatarCrop {
+    /// 整张图中「4×4 年级按钮」外接矩形（相对宽高的 0…1）
+    static let gridRect = CGRect(x: 0.055, y: 0.118, width: 0.89, height: 0.505)
+
+    static func cellUIImage(avatarIndex: Int) -> UIImage? {
+        guard let image = UIImage(named: "GradeHomeAvatars"),
+              let cg = image.cgImage else { return nil }
+        let row = avatarIndex / 4
+        let col = avatarIndex % 4
+        let pxW = CGFloat(cg.width)
+        let pxH = CGFloat(cg.height)
+        let g = gridRect
+        let gx = g.origin.x * pxW
+        let gy = g.origin.y * pxH
+        let cellW = g.size.width * pxW / 4
+        let cellH = g.size.height * pxH / 4
+        let x = gx + CGFloat(col) * cellW
+        let y = gy + CGFloat(row) * cellH
+        /// 每格内偏上裁剪，尽量以圆形圈住卡通头像、少带底部文字
+        let avatarH = cellH * 0.62
+        let yInset = cellH * 0.06
+        var rect = CGRect(x: x, y: y + yInset, width: cellW, height: avatarH).integral
+        let bounds = CGRect(x: 0, y: 0, width: pxW, height: pxH)
+        rect = rect.intersection(bounds)
+        guard rect.width >= 2, rect.height >= 2, let cropped = cg.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
+    }
+}
+
+/// 设计图头像：圆形显示；资源缺失时回退 SF Symbol
+private struct GradeMockupAvatarView: View {
+    let avatarIndex: Int
+    private let size: CGFloat = 50
+
+    var body: some View {
+        Group {
+            if let ui = GradeMockupAvatarCrop.cellUIImage(avatarIndex: avatarIndex) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.65), lineWidth: 1.5)
+                    )
+            } else {
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.9))
+                        .frame(width: size, height: size)
+                    Image(systemName: "figure.child")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Design.homeAccentGreen)
+                }
+            }
+        }
+        .shadow(color: Color.black.opacity(0.08), radius: 4, y: 2)
+    }
+}
+
+/// 首页年级格：圆角矩形 + 柠绿渐变底 + 外阴影 + 顶缘微高光；头像来自设计图裁剪（与课程按钮同系蓝描边）
+private struct HomeGradeCard: View {
+    let title: String
+    var avatarIndex: Int = 0
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                GradeMockupAvatarView(avatarIndex: avatarIndex)
+                Text(title)
+                    .font(.system(.caption, design: .rounded))
+                    .fontWeight(.bold)
+                    .foregroundStyle(Color.black)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 4)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Design.homeCardTop, Design.homeCardBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
+                }
+                .shadow(color: Color.black.opacity(0.10), radius: 8, y: 4)
+                .shadow(color: Design.homeAccentGreen.opacity(0.12), radius: 2, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Design.buttonBorder.opacity(0.55), lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(HomeGradeCardButtonStyle())
+        .aspectRatio(0.82, contentMode: .fit)
+    }
+}
+
+private struct HomeGradeCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeInOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+// 首页年级卡片：大圆角、浅绿底、蓝边框，排版更圆润（旧版单卡样式，保留备用）
 private struct GradeCardView: View {
     let title: String
     private let cornerRadius: CGFloat = 28
@@ -462,6 +788,62 @@ private struct GradeCardView: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(Design.buttonBorder, lineWidth: Design.borderWidth)
             )
+    }
+}
+
+/// 课程页胶囊按钮：浅绿背景、圆角胶囊、黑色文字
+private struct CourseCapsuleButton: View {
+    let title: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(.black)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(
+                    Capsule()
+                        .fill(Design.courseButtonGreen)
+                        .overlay(Capsule().stroke(Design.courseWeeklyReportGreen.opacity(0.35), lineWidth: 1))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 每周报告占位页
+private struct WeeklyReportPlaceholderView: View {
+    let gradeTitle: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Image(systemName: "chart.bar.doc.horizontal")
+                .font(.system(size: 56))
+                .foregroundStyle(Design.courseNavBarGreen.opacity(0.6))
+            Text("每周报告")
+                .font(.title2)
+                .fontWeight(.bold)
+                .foregroundStyle(.black)
+            Text("\(gradeTitle) 的每周报告功能开发中")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("返回") { dismiss() }
+            }
+        }
     }
 }
 
@@ -528,6 +910,7 @@ private struct LessonDestinationItem: Hashable {
 private enum NavRoute: Hashable {
     case grade(String)           // 进入某年级课程页
     case lesson(grade: String, title: String)  // 进入某课词语页
+    case weeklyReport(String)    // 每周报告（年级）
 }
 
 #Preview {
